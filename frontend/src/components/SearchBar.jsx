@@ -5,7 +5,9 @@ const SearchBar = ({users, setUsers}) => {
 
   const handleClick = () => {
     const filtered = users.filter(elem => {
-      return elem.firstName.toLowerCase() === input.toLowerCase()
+      return elem.name.toLowerCase().includes(input.toLowerCase()) ||
+             elem.username.toLowerCase().includes(input.toLowerCase()) ||
+             elem.email.toLowerCase().includes(input.toLowerCase())
     });
 
     setUsers(filtered);
