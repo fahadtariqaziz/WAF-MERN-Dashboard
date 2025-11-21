@@ -6,6 +6,8 @@ import Register from './components/Register';
 import Dashboard from './components/Dashboard';
 import UsersPage from './components/UsersPage';
 import AttacksPage from './components/AttacksPage';
+import FirewallPage from './components/FirewallPage';
+import LogsPage from './components/LogsPage';
 import UserDashboard from './components/UserDashboard';
 import Sidenav from './components/Sidenav';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -30,6 +32,8 @@ const MainApp = () => {
           <Route path='/dashboard' element={<Dashboard />} />
           <Route path='/users' element={<UsersPage />} />
           <Route path='/attacks' element={<AttacksPage />} />
+          <Route path='/firewall' element={<FirewallPage />} />
+          <Route path='/logs' element={<LogsPage />} />
         </Routes>
       </div>
       <footer className='fixed bottom-0 left-1 text-emerald-950 dark:text-emerald-200 text-sm p-2'>

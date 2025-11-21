@@ -35,11 +35,15 @@ mongoose.connect(process.env.MONGO_URI)
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
 const attackRoutes = require('./routes/attacks');
+const firewallRoutes = require('./routes/firewall');
+const logsRoutes = require('./routes/logs');
 
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/attacks', attackRoutes);
+app.use('/api/firewall', firewallRoutes);
+app.use('/api/logs', logsRoutes);
 
 // Legacy endpoint for backward compatibility (populate database)
 const User = require('./models/User');

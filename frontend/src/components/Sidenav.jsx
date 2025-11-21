@@ -41,6 +41,8 @@ const Sidenav = () => {
         <NavButton name='Home' />
         <NavButton name='Users' />
         <NavButton name='Attacks' />
+        <NavButton name='Firewall' />
+        <NavButton name='Logs' />
       </div>
 
       {/* Bottom Actions */}
