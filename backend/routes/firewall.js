@@ -2,10 +2,12 @@ const express = require('express');
 const router = express.Router();
 const { auth, authorize } = require('../middleware/auth');
 const Firewall = require('../models/Firewall');
+const RateLimitConfig = require('../models/RateLimitConfig');
 const { body, validationResult } = require('express-validator');
 const { exec } = require('child_process');
 const util = require('util');
 const execPromise = util.promisify(exec);
+const dns = require('dns').promises;
 
 // Helper function to execute shell commands
 const executeCommand = async (command) => {
@@ -14,6 +16,17 @@ const executeCommand = async (command) => {
     return { success: true, stdout, stderr };
   } catch (error) {
     return { success: false, error: error.message };
+  }
+};
+
+// Helper function to resolve domain to IP addresses
+const resolveDomain = async (domain) => {
+  try {
+    const addresses = await dns.resolve4(domain);
+    return addresses;
+  } catch (error) {
+    console.error(`DNS resolution failed for ${domain}:`, error.message);
+    return [];
   }
 };
 
@@ -31,6 +44,19 @@ const applyIptablesRule = async (rule) => {
   } else if (rule.ruleType === 'IP_ALLOW') {
     // Allow specific IP
     command = `sudo iptables -A INPUT -s ${rule.target} -j ACCEPT`;
+  } else if (rule.ruleType === 'WEBSITE_BLOCK') {
+    // Block website by resolving domain to IP and blocking both INPUT and OUTPUT
+    const ips = await resolveDomain(rule.target);
+    if (ips.length === 0) {
+      return { success: false, error: 'Failed to resolve domain to IP addresses' };
+    }
+
+    // Block all resolved IPs
+    for (const ip of ips) {
+      await executeCommand(`sudo iptables -A OUTPUT -d ${ip} -j ${rule.action}`);
+      await executeCommand(`sudo iptables -A INPUT -s ${ip} -j ${rule.action}`);
+    }
+    return { success: true, ips };
   }
 
   return await executeCommand(command);
@@ -47,6 +73,19 @@ const removeIptablesRule = async (rule) => {
     command = `sudo iptables -D INPUT -s ${rule.target} -j ${rule.action}`;
   } else if (rule.ruleType === 'IP_ALLOW') {
     command = `sudo iptables -D INPUT -s ${rule.target} -j ACCEPT`;
+  } else if (rule.ruleType === 'WEBSITE_BLOCK') {
+    // Remove website block by resolving domain to IP
+    const ips = await resolveDomain(rule.target);
+    if (ips.length === 0) {
+      return { success: false, error: 'Failed to resolve domain to IP addresses' };
+    }
+
+    // Remove blocks for all resolved IPs
+    for (const ip of ips) {
+      await executeCommand(`sudo iptables -D OUTPUT -d ${ip} -j ${rule.action}`);
+      await executeCommand(`sudo iptables -D INPUT -s ${ip} -j ${rule.action}`);
+    }
+    return { success: true };
   }
 
   return await executeCommand(command);
@@ -89,6 +128,11 @@ router.get('/status', auth, authorize('admin', 'moderator'), async (req, res) =>
     const portBlocks = await Firewall.countDocuments({ ruleType: 'PORT_BLOCK', isActive: true });
     const ipBlocks = await Firewall.countDocuments({ ruleType: 'IP_BLOCK', isActive: true });
     const ipAllows = await Firewall.countDocuments({ ruleType: 'IP_ALLOW', isActive: true });
+    const websiteBlocks = await Firewall.countDocuments({ ruleType: 'WEBSITE_BLOCK', isActive: true });
+
+    // Get rate limit stats
+    const rateLimitedIPs = await RateLimitConfig.countDocuments({ isCurrentlyBanned: true });
+    const totalRateLimitViolations = await RateLimitConfig.countDocuments();
 
     res.json({
       success: true,
@@ -97,7 +141,10 @@ router.get('/status', auth, authorize('admin', 'moderator'), async (req, res) =>
         activeRules,
         portBlocks,
         ipBlocks,
-        ipAllows
+        ipAllows,
+        websiteBlocks,
+        rateLimitedIPs,
+        totalRateLimitViolations
       },
       iptablesOutput: iptablesStatus.success ? iptablesStatus.stdout : 'Unable to fetch iptables status'
     });
@@ -259,6 +306,80 @@ router.post('/block-ip', [
   }
 });
 
+// @route   POST /api/firewall/block-website
+// @desc    Block a specific website
+// @access  Private (Admin only)
+router.post('/block-website', [
+  auth,
+  authorize('admin'),
+  body('domain').matches(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]?(\.[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]?)*\.[a-zA-Z]{2,}$/).withMessage('Invalid domain name'),
+  body('action').optional().isIn(['DROP', 'REJECT']).withMessage('Action must be DROP or REJECT'),
+  body('description').optional().isString()
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: errors.array()
+      });
+    }
+
+    const { domain, action, description } = req.body;
+
+    // Check if rule already exists
+    const existingRule = await Firewall.findOne({
+      ruleType: 'WEBSITE_BLOCK',
+      target: domain,
+      isActive: true
+    });
+
+    if (existingRule) {
+      return res.status(400).json({
+        success: false,
+        message: 'This website is already blocked'
+      });
+    }
+
+    // Create firewall rule in database
+    const rule = new Firewall({
+      ruleType: 'WEBSITE_BLOCK',
+      target: domain,
+      action: action || 'DROP',
+      description,
+      createdBy: req.user.id,
+      isActive: true
+    });
+
+    // Apply iptables rule
+    const result = await applyIptablesRule(rule);
+
+    if (!result.success) {
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to apply iptables rule',
+        error: result.error
+      });
+    }
+
+    await rule.save();
+
+    res.json({
+      success: true,
+      message: `Website ${domain} has been blocked successfully`,
+      rule,
+      blockedIPs: result.ips
+    });
+  } catch (error) {
+    console.error('Block website error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to block website'
+    });
+  }
+});
+
 // @route   DELETE /api/firewall/rule/:id
 // @desc    Delete (unblock) a firewall rule
 // @access  Private (Admin only)
@@ -372,6 +493,180 @@ router.post('/flush', auth, authorize('admin'), async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Failed to flush iptables rules'
+    });
+  }
+});
+
+// @route   GET /api/firewall/rate-limits
+// @desc    Get all rate limited IPs
+// @access  Private (Admin/Moderator)
+router.get('/rate-limits', auth, authorize('admin', 'moderator'), async (req, res) => {
+  try {
+    const rateLimits = await RateLimitConfig.find().sort({ lastViolation: -1 });
+
+    // Check and update expired bans
+    const now = new Date();
+    for (const limit of rateLimits) {
+      if (limit.isCurrentlyBanned && limit.banExpiresAt && limit.banExpiresAt < now) {
+        limit.isCurrentlyBanned = false;
+        await limit.save();
+      }
+    }
+
+    res.json({
+      success: true,
+      count: rateLimits.length,
+      rateLimits
+    });
+  } catch (error) {
+    console.error('Get rate limits error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch rate limits'
+    });
+  }
+});
+
+// @route   PUT /api/firewall/rule/:id/edit
+// @desc    Edit a firewall rule
+// @access  Private (Admin only)
+router.put('/rule/:id/edit', [
+  auth,
+  authorize('admin'),
+  body('description').optional().isString()
+], async (req, res) => {
+  try {
+    const rule = await Firewall.findById(req.params.id);
+
+    if (!rule) {
+      return res.status(404).json({
+        success: false,
+        message: 'Rule not found'
+      });
+    }
+
+    const { description, action } = req.body;
+
+    if (description !== undefined) {
+      rule.description = description;
+    }
+
+    if (action && ['DROP', 'REJECT', 'ACCEPT'].includes(action)) {
+      // If changing action, we need to reapply the rule
+      if (rule.action !== action && rule.isActive) {
+        // Remove old rule
+        await removeIptablesRule(rule);
+
+        // Update action
+        rule.action = action;
+
+        // Apply new rule
+        const result = await applyIptablesRule(rule);
+        if (!result.success) {
+          return res.status(500).json({
+            success: false,
+            message: 'Failed to reapply rule with new action',
+            error: result.error
+          });
+        }
+      } else {
+        rule.action = action;
+      }
+    }
+
+    await rule.save();
+
+    res.json({
+      success: true,
+      message: 'Rule updated successfully',
+      rule
+    });
+  } catch (error) {
+    console.error('Edit firewall rule error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to edit firewall rule'
+    });
+  }
+});
+
+// @route   DELETE /api/firewall/rate-limit/:ip
+// @desc    Remove an IP from rate limit tracking
+// @access  Private (Admin only)
+router.delete('/rate-limit/:ip', auth, authorize('admin'), async (req, res) => {
+  try {
+    const { ip } = req.params;
+
+    const rateLimitConfig = await RateLimitConfig.findOneAndDelete({ ip });
+
+    if (!rateLimitConfig) {
+      return res.status(404).json({
+        success: false,
+        message: 'IP not found in rate limit tracking'
+      });
+    }
+
+    res.json({
+      success: true,
+      message: `Rate limit tracking removed for IP ${ip}`
+    });
+  } catch (error) {
+    console.error('Delete rate limit error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to remove rate limit'
+    });
+  }
+});
+
+// @route   GET /api/firewall/all-rules
+// @desc    Get all firewall rules including ModSecurity and custom rules
+// @access  Private (Admin/Moderator)
+router.get('/all-rules', auth, authorize('admin', 'moderator'), async (req, res) => {
+  try {
+    // Get custom firewall rules from database
+    const customRules = await Firewall.find()
+      .populate('createdBy', 'name username')
+      .sort({ createdAt: -1 });
+
+    // Get iptables rules
+    const iptablesResult = await executeCommand('sudo iptables -L -n --line-numbers');
+
+    // Try to get ModSecurity rules if available
+    let modsecRules = [];
+    try {
+      const modsecResult = await executeCommand('ls /etc/modsecurity/activated_rules/ 2>/dev/null || ls /usr/share/modsecurity-crs/rules/ 2>/dev/null || echo "not found"');
+      if (modsecResult.success && !modsecResult.stdout.includes('not found')) {
+        const ruleFiles = modsecResult.stdout.trim().split('\n').filter(f => f.endsWith('.conf'));
+        modsecRules = ruleFiles.map(file => ({
+          type: 'ModSecurity',
+          filename: file,
+          status: 'active'
+        }));
+      }
+    } catch (error) {
+      console.log('ModSecurity rules not available:', error.message);
+    }
+
+    res.json({
+      success: true,
+      customRules: {
+        count: customRules.length,
+        rules: customRules
+      },
+      iptablesRules: {
+        output: iptablesResult.success ? iptablesResult.stdout : 'Unable to fetch iptables rules'
+      },
+      modsecurityRules: {
+        count: modsecRules.length,
+        rules: modsecRules
+      }
+    });
+  } catch (error) {
+    console.error('Get all rules error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch all rules'
     });
   }
 });

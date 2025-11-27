@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const firewallSchema = new mongoose.Schema({
   ruleType: {
     type: String,
-    enum: ['PORT_BLOCK', 'IP_BLOCK', 'IP_ALLOW'],
+    enum: ['PORT_BLOCK', 'IP_BLOCK', 'IP_ALLOW', 'WEBSITE_BLOCK'],
     required: true
   },
   target: {
@@ -11,6 +11,7 @@ const firewallSchema = new mongoose.Schema({
     required: true,
     // For PORT_BLOCK: port number (e.g., "80", "8080")
     // For IP_BLOCK/IP_ALLOW: IP address (e.g., "192.168.1.100")
+    // For WEBSITE_BLOCK: domain name (e.g., "facebook.com", "twitter.com")
   },
   protocol: {
     type: String,
