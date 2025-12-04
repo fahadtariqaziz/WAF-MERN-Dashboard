@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
 import { toast } from 'react-toastify';
-import { FaShieldAlt, FaBan, FaCheck, FaTrash, FaPlus, FaPowerOff, FaEdit } from 'react-icons/fa';
+import { FaShieldAlt, FaBan, FaCheck, FaTrash, FaPlus, FaPowerOff, FaEdit, FaDownload, FaCog } from 'react-icons/fa';
 
 // Rules Table Component
 const RulesTable = ({ rules, onToggle, onDelete, onEdit }) => {
@@ -163,8 +163,160 @@ const RateLimitsTab = ({ rateLimits, onDelete }) => {
   );
 };
 
+// ModSecurity Rule Sets Component
+const ModSecurityRuleSetsTable = ({ ruleSets, onDownload, onDelete, onToggle }) => {
+  if (!ruleSets || ruleSets.length === 0) {
+    return (
+      <div className='text-center py-8 text-gray-500 dark:text-gray-400'>
+        No rule sets available
+      </div>
+    );
+  }
+
+  const getRuleTypeColor = (ruleType) => {
+    const colors = {
+      modsecurity: 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200',
+      snort: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
+      suricata: 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200',
+      fail2ban: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
+      iplist: 'bg-pink-100 text-pink-800 dark:bg-pink-900 dark:text-pink-200',
+      clamav: 'bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200',
+      custom: 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300'
+    };
+    return colors[ruleType] || colors.custom;
+  };
+
+  const getCategoryColor = (category) => {
+    const colors = {
+      core: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200',
+      additional: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
+      'threat-intel': 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
+      ids: 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200',
+      malware: 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200',
+      custom: 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300'
+    };
+    return colors[category] || colors.custom;
+  };
+
+  // Group by rule type
+  const groupedRules = ruleSets.reduce((acc, ruleSet) => {
+    const type = ruleSet.ruleType || 'custom';
+    if (!acc[type]) acc[type] = [];
+    acc[type].push(ruleSet);
+    return acc;
+  }, {});
+
+  const ruleTypeLabels = {
+    modsecurity: 'ModSecurity WAF Rules',
+    snort: 'Snort IDS Rules',
+    suricata: 'Suricata IDS Rules',
+    fail2ban: 'Fail2Ban Filters',
+    iplist: 'IP Blacklists / Threat Intelligence',
+    clamav: 'ClamAV Malware Signatures',
+    custom: 'Custom Rules'
+  };
+
+  return (
+    <div className='space-y-6'>
+      {Object.entries(groupedRules).map(([ruleType, rules]) => (
+        <div key={ruleType}>
+          <h4 className='text-md font-semibold dark:text-white mb-3 flex items-center gap-2'>
+            <span className={`px-3 py-1 text-sm rounded ${getRuleTypeColor(ruleType)}`}>
+              {ruleTypeLabels[ruleType] || ruleType}
+            </span>
+            <span className='text-sm text-gray-500'>({rules.length})</span>
+          </h4>
+          <div className='overflow-x-auto'>
+            <table className='w-full'>
+              <thead className='bg-gray-50 dark:bg-gray-700'>
+                <tr>
+                  <th className='px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase'>Name</th>
+                  <th className='px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase'>Description</th>
+                  <th className='px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase'>Version</th>
+                  <th className='px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase'>Size</th>
+                  <th className='px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase'>Category</th>
+                  <th className='px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase'>Status</th>
+                  <th className='px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase'>Actions</th>
+                </tr>
+              </thead>
+              <tbody className='divide-y divide-gray-200 dark:divide-gray-700'>
+                {rules.map((ruleSet) => (
+                  <tr key={ruleSet._id} className='hover:bg-gray-50 dark:hover:bg-gray-700'>
+                    <td className='px-4 py-3 text-sm font-medium dark:text-gray-300'>{ruleSet.name}</td>
+                    <td className='px-4 py-3 text-xs dark:text-gray-400 max-w-xs truncate'>{ruleSet.description}</td>
+                    <td className='px-4 py-3 text-xs dark:text-gray-400'>{ruleSet.version}</td>
+                    <td className='px-4 py-3 text-xs dark:text-gray-400'>{ruleSet.size || 'N/A'}</td>
+                    <td className='px-4 py-3'>
+                      <span className={`px-2 py-1 text-xs rounded ${getCategoryColor(ruleSet.category)}`}>
+                        {ruleSet.category}
+                      </span>
+                    </td>
+                    <td className='px-4 py-3'>
+                      <div className='flex flex-col gap-1'>
+                        {ruleSet.isDownloaded ? (
+                          <>
+                            <span className='px-2 py-1 text-xs rounded bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'>
+                              Downloaded
+                            </span>
+                            {ruleSet.isActive && (
+                              <span className='px-2 py-1 text-xs rounded bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'>
+                                Active
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className='px-2 py-1 text-xs rounded bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300'>
+                            Not Downloaded
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className='px-4 py-3'>
+                      <div className='flex gap-2'>
+                        {!ruleSet.isDownloaded ? (
+                          <button
+                            onClick={() => onDownload(ruleSet._id)}
+                            className='p-2 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900 rounded'
+                            title='Download'
+                          >
+                            <FaDownload />
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              onClick={() => onToggle(ruleSet._id)}
+                              className={`p-2 rounded ${
+                                ruleSet.isActive ? 'text-orange-600 hover:bg-orange-50 dark:hover:bg-orange-900' :
+                                'text-green-600 hover:bg-green-50 dark:hover:bg-green-900'
+                              }`}
+                              title={ruleSet.isActive ? 'Deactivate' : 'Activate'}
+                            >
+                              <FaPowerOff />
+                            </button>
+                            <button
+                              onClick={() => onDelete(ruleSet._id)}
+                              className='p-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-900 rounded'
+                              title='Delete'
+                            >
+                              <FaTrash />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+};
+
 // All Rules Tab Component
-const AllRulesTab = ({ allRulesData, rules, onEdit, onToggle, onDelete }) => {
+const AllRulesTab = ({ allRulesData, rules, onEdit, onToggle, onDelete, modsecRuleSets, onModSecDownload, onModSecDelete, onModSecToggle }) => {
   if (!allRulesData) {
     return <div className='text-center py-8 text-gray-500 dark:text-gray-400'>Loading...</div>;
   }
@@ -179,10 +331,27 @@ const AllRulesTab = ({ allRulesData, rules, onEdit, onToggle, onDelete }) => {
         <RulesTable rules={rules} onToggle={onToggle} onDelete={onDelete} onEdit={onEdit} />
       </div>
 
+      {/* Available Security Rule Sets to Download */}
+      <div>
+        <h3 className='text-lg font-semibold dark:text-white mb-3 flex items-center gap-2'>
+          <span>Available Security Rule Sets</span>
+          <span className='text-sm font-normal text-gray-500'>({modsecRuleSets?.length || 0} total)</span>
+        </h3>
+        <p className='text-sm text-gray-600 dark:text-gray-400 mb-4'>
+          Download and activate security rules: ModSecurity WAF, Snort/Suricata IDS, Fail2Ban filters, IP blacklists, and ClamAV signatures
+        </p>
+        <ModSecurityRuleSetsTable
+          ruleSets={modsecRuleSets}
+          onDownload={onModSecDownload}
+          onDelete={onModSecDelete}
+          onToggle={onModSecToggle}
+        />
+      </div>
+
       {/* ModSecurity Rules */}
       <div>
         <h3 className='text-lg font-semibold dark:text-white mb-3'>
-          ModSecurity Rules ({allRulesData.modsecurityRules?.count || 0})
+          Downloaded ModSecurity Rules ({allRulesData.modsecurityRules?.count || 0})
         </h3>
         {allRulesData.modsecurityRules?.rules.length > 0 ? (
           <div className='overflow-x-auto'>
@@ -231,11 +400,134 @@ const AllRulesTab = ({ allRulesData, rules, onEdit, onToggle, onDelete }) => {
   );
 };
 
+// Rate Limit Settings Tab Component
+const RateLimitSettingsTab = ({ settings, onUpdate }) => {
+  const [formData, setFormData] = useState({
+    enabled: settings?.enabled ?? true,
+    windowMs: settings?.windowMs ?? 60000,
+    maxRequests: settings?.maxRequests ?? 100,
+    banDuration: settings?.banDuration ?? '2hours',
+    message: settings?.message ?? 'Too many requests, please try again later.',
+    whitelist: settings?.whitelist?.join(', ') ?? ''
+  });
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const data = {
+      ...formData,
+      whitelist: formData.whitelist.split(',').map(ip => ip.trim()).filter(ip => ip)
+    };
+    onUpdate(data);
+  };
+
+  return (
+    <div className='max-w-2xl'>
+      <form onSubmit={handleSubmit} className='space-y-6'>
+        <div className='bg-white dark:bg-gray-800 p-6 rounded-lg shadow'>
+          <h3 className='text-lg font-semibold dark:text-white mb-4'>Global Rate Limit Settings</h3>
+
+          <div className='space-y-4'>
+            <div className='flex items-center'>
+              <input
+                type='checkbox'
+                checked={formData.enabled}
+                onChange={(e) => setFormData({ ...formData, enabled: e.target.checked })}
+                className='w-4 h-4 text-blue-600 rounded'
+              />
+              <label className='ml-2 text-sm dark:text-gray-300'>Enable Rate Limiting</label>
+            </div>
+
+            <div>
+              <label className='block text-sm font-medium mb-1 dark:text-gray-300'>
+                Time Window (ms) - {(formData.windowMs / 1000).toFixed(0)}s
+              </label>
+              <input
+                type='range'
+                min='1000'
+                max='3600000'
+                step='1000'
+                value={formData.windowMs}
+                onChange={(e) => setFormData({ ...formData, windowMs: parseInt(e.target.value) })}
+                className='w-full'
+              />
+              <p className='text-xs text-gray-500 mt-1'>Time window for counting requests</p>
+            </div>
+
+            <div>
+              <label className='block text-sm font-medium mb-1 dark:text-gray-300'>
+                Max Requests per Window
+              </label>
+              <input
+                type='number'
+                min='1'
+                max='10000'
+                value={formData.maxRequests}
+                onChange={(e) => setFormData({ ...formData, maxRequests: parseInt(e.target.value) })}
+                className='w-full px-3 py-2 border rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white'
+              />
+            </div>
+
+            <div>
+              <label className='block text-sm font-medium mb-1 dark:text-gray-300'>
+                Ban Duration
+              </label>
+              <select
+                value={formData.banDuration}
+                onChange={(e) => setFormData({ ...formData, banDuration: e.target.value })}
+                className='w-full px-3 py-2 border rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white'
+              >
+                <option value='30min'>30 minutes</option>
+                <option value='2hours'>2 hours</option>
+                <option value='1day'>1 day</option>
+                <option value='permanent'>Permanent</option>
+              </select>
+            </div>
+
+            <div>
+              <label className='block text-sm font-medium mb-1 dark:text-gray-300'>
+                Error Message
+              </label>
+              <input
+                type='text'
+                value={formData.message}
+                onChange={(e) => setFormData({ ...formData, message: e.target.value })}
+                className='w-full px-3 py-2 border rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white'
+              />
+            </div>
+
+            <div>
+              <label className='block text-sm font-medium mb-1 dark:text-gray-300'>
+                Whitelist IPs (comma-separated)
+              </label>
+              <textarea
+                value={formData.whitelist}
+                onChange={(e) => setFormData({ ...formData, whitelist: e.target.value })}
+                className='w-full px-3 py-2 border rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white'
+                rows='3'
+                placeholder='e.g., 192.168.1.1, 10.0.0.1'
+              />
+            </div>
+          </div>
+
+          <button
+            type='submit'
+            className='mt-4 px-6 py-2 bg-blue-500 text-white rounded hover:bg-blue-600'
+          >
+            Update Settings
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
 const FirewallPage = () => {
   const [stats, setStats] = useState(null);
   const [rules, setRules] = useState([]);
   const [rateLimits, setRateLimits] = useState([]);
   const [allRulesData, setAllRulesData] = useState(null);
+  const [modsecRuleSets, setModsecRuleSets] = useState([]);
+  const [rateLimitSettings, setRateLimitSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showBlockPortModal, setShowBlockPortModal] = useState(false);
   const [showBlockIpModal, setShowBlockIpModal] = useState(false);
@@ -276,17 +568,21 @@ const FirewallPage = () => {
 
   const fetchData = async () => {
     try {
-      const [statusRes, rulesRes, rateLimitsRes, allRulesRes] = await Promise.all([
+      const [statusRes, rulesRes, rateLimitsRes, allRulesRes, modsecRes, rateLimitSettingsRes] = await Promise.all([
         axios.get('/api/firewall/status'),
         axios.get('/api/firewall/rules'),
         axios.get('/api/firewall/rate-limits'),
-        axios.get('/api/firewall/all-rules')
+        axios.get('/api/firewall/all-rules'),
+        axios.get('/api/firewall/modsec-rulesets'),
+        axios.get('/api/firewall/rate-limit-settings')
       ]);
 
       setStats(statusRes.data.stats);
       setRules(rulesRes.data.rules);
       setRateLimits(rateLimitsRes.data.rateLimits);
       setAllRulesData(allRulesRes.data);
+      setModsecRuleSets(modsecRes.data.ruleSets);
+      setRateLimitSettings(rateLimitSettingsRes.data.settings);
     } catch (error) {
       console.error('Fetch firewall data error:', error);
       toast.error('Failed to fetch firewall data');
@@ -399,6 +695,48 @@ const FirewallPage = () => {
       fetchData();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to flush rules');
+    }
+  };
+
+  const handleModSecDownload = async (id) => {
+    try {
+      await axios.post(`/api/firewall/modsec-rulesets/${id}/download`);
+      toast.success('Rule set downloaded successfully');
+      fetchData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to download rule set');
+    }
+  };
+
+  const handleModSecDelete = async (id) => {
+    if (!window.confirm('Are you sure you want to remove this rule set?')) return;
+
+    try {
+      await axios.delete(`/api/firewall/modsec-rulesets/${id}`);
+      toast.success('Rule set removed successfully');
+      fetchData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to remove rule set');
+    }
+  };
+
+  const handleModSecToggle = async (id) => {
+    try {
+      await axios.put(`/api/firewall/modsec-rulesets/${id}/toggle`);
+      toast.success('Rule set toggled successfully');
+      fetchData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to toggle rule set');
+    }
+  };
+
+  const handleUpdateRateLimitSettings = async (settings) => {
+    try {
+      await axios.put('/api/firewall/rate-limit-settings', settings);
+      toast.success('Rate limit settings updated successfully');
+      fetchData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to update rate limit settings');
     }
   };
 
@@ -591,18 +929,31 @@ const FirewallPage = () => {
           >
             All Rules
           </button>
+          <button
+            onClick={() => setActiveTab('rate-limit-settings')}
+            className={`px-6 py-3 font-medium ${
+              activeTab === 'rate-limit-settings'
+                ? 'border-b-2 border-indigo-500 text-indigo-500'
+                : 'text-gray-500 hover:text-gray-700 dark:text-gray-400'
+            }`}
+          >
+            <FaCog className='inline mr-2' />
+            Rate Limit Settings
+          </button>
         </div>
 
         {/* Filter Section */}
-        <div className='p-4 border-b dark:border-gray-700'>
-          <input
-            type='text'
-            placeholder='Filter by IP, port, domain, or description...'
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            className='w-full px-4 py-2 border rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white'
-          />
-        </div>
+        {activeTab !== 'all-rules' && activeTab !== 'rate-limit-settings' && (
+          <div className='p-4 border-b dark:border-gray-700'>
+            <input
+              type='text'
+              placeholder='Filter by IP, port, domain, or description...'
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+              className='w-full px-4 py-2 border rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white'
+            />
+          </div>
+        )}
 
         {/* Tab Content */}
         <div className='p-4'>
@@ -618,6 +969,15 @@ const FirewallPage = () => {
               onEdit={openEditModal}
               onToggle={handleToggleRule}
               onDelete={handleDeleteRule}
+              modsecRuleSets={modsecRuleSets}
+              onModSecDownload={handleModSecDownload}
+              onModSecDelete={handleModSecDelete}
+              onModSecToggle={handleModSecToggle}
+            />
+          ) : activeTab === 'rate-limit-settings' ? (
+            <RateLimitSettingsTab
+              settings={rateLimitSettings}
+              onUpdate={handleUpdateRateLimitSettings}
             />
           ) : (
             <RulesTable

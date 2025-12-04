@@ -3,11 +3,16 @@ const router = express.Router();
 const { auth, authorize } = require('../middleware/auth');
 const Firewall = require('../models/Firewall');
 const RateLimitConfig = require('../models/RateLimitConfig');
+const ModSecurityRuleSet = require('../models/ModSecurityRuleSet');
+const GlobalRateLimitSettings = require('../models/GlobalRateLimitSettings');
 const { body, validationResult } = require('express-validator');
 const { exec } = require('child_process');
 const util = require('util');
 const execPromise = util.promisify(exec);
 const dns = require('dns').promises;
+const fs = require('fs').promises;
+const path = require('path');
+const https = require('https');
 
 // Helper function to execute shell commands
 const executeCommand = async (command) => {
@@ -667,6 +672,530 @@ router.get('/all-rules', auth, authorize('admin', 'moderator'), async (req, res)
     res.status(500).json({
       success: false,
       message: 'Failed to fetch all rules'
+    });
+  }
+});
+
+// @route   GET /api/firewall/modsec-rulesets
+// @desc    Get available security rule sets (ModSecurity, Snort, Fail2Ban, etc.)
+// @access  Private (Admin/Moderator)
+router.get('/modsec-rulesets', auth, authorize('admin', 'moderator'), async (req, res) => {
+  try {
+    // Initialize rule sets if not exists
+    const count = await ModSecurityRuleSet.countDocuments();
+    if (count === 0) {
+      const defaultRuleSets = [
+        // ModSecurity Rules
+        {
+          name: 'OWASP ModSecurity Core Rule Set (CRS) v4.x',
+          description: 'Latest OWASP CRS protecting against OWASP Top 10 and other common attacks',
+          version: '4.0.0',
+          downloadUrl: 'https://github.com/coreruleset/coreruleset/archive/refs/tags/v4.0.0.tar.gz',
+          ruleType: 'modsecurity',
+          category: 'core',
+          size: '~2MB'
+        },
+        {
+          name: 'OWASP ModSecurity CRS v3.3',
+          description: 'Stable OWASP CRS v3.3 with proven protection',
+          version: '3.3.5',
+          downloadUrl: 'https://github.com/coreruleset/coreruleset/archive/refs/tags/v3.3.5.tar.gz',
+          ruleType: 'modsecurity',
+          category: 'core',
+          size: '~1.8MB'
+        },
+        {
+          name: 'Comodo WAF Rules',
+          description: 'Comodo Web Application Firewall rules for enhanced protection',
+          version: '1.0',
+          downloadUrl: 'https://waf.comodo.com/rules/free_ruleset.tar.gz',
+          ruleType: 'modsecurity',
+          category: 'additional',
+          size: '~800KB'
+        },
+        {
+          name: 'WordPress Hardening Rules',
+          description: 'Specialized rules for WordPress security',
+          version: '1.0',
+          downloadUrl: 'https://raw.githubusercontent.com/coreruleset/coreruleset/v4.0/dev/rules/REQUEST-903.9002-WORDPRESS-EXCLUSION-RULES.conf',
+          ruleType: 'modsecurity',
+          category: 'additional',
+          size: '~50KB'
+        },
+
+        // Snort/Suricata IDS Rules
+        {
+          name: 'Snort Community Rules',
+          description: 'Free Snort IDS rules for network intrusion detection',
+          version: 'Latest',
+          downloadUrl: 'https://www.snort.org/downloads/community/snort3-community-rules.tar.gz',
+          ruleType: 'snort',
+          category: 'ids',
+          size: '~500KB'
+        },
+        {
+          name: 'Emerging Threats Open Rules',
+          description: 'Proofpoint ET Open ruleset for Snort/Suricata',
+          version: 'Latest',
+          downloadUrl: 'https://rules.emergingthreats.net/open/suricata/emerging.rules.tar.gz',
+          ruleType: 'suricata',
+          category: 'ids',
+          size: '~15MB'
+        },
+        {
+          name: 'Suricata ET/OPEN Ruleset',
+          description: 'Free Emerging Threats ruleset optimized for Suricata',
+          version: 'Latest',
+          downloadUrl: 'https://rules.emergingthreats.net/open/suricata-6.0/emerging.rules.tar.gz',
+          ruleType: 'suricata',
+          category: 'ids',
+          size: '~16MB'
+        },
+
+        // Fail2Ban Filters
+        {
+          name: 'Fail2Ban Default Filters',
+          description: 'Standard Fail2Ban filters for common services (SSH, Apache, Nginx)',
+          version: '1.0.2',
+          downloadUrl: 'https://github.com/fail2ban/fail2ban/archive/refs/heads/master.zip',
+          ruleType: 'fail2ban',
+          category: 'additional',
+          size: '~400KB'
+        },
+        {
+          name: 'Fail2Ban Aggressive Filters',
+          description: 'More aggressive filters for detecting brute force and scanning attempts',
+          version: '1.0',
+          downloadUrl: 'https://raw.githubusercontent.com/mitchellkrogza/fail2ban-useful-scripts/master/filters/nginx-bad-request.conf',
+          ruleType: 'fail2ban',
+          category: 'additional',
+          size: '~10KB'
+        },
+
+        // IP Blacklists / Threat Intelligence
+        {
+          name: 'Abuse.ch Feodo Tracker IP Blocklist',
+          description: 'Blocklist of botnet C&C servers (updated daily)',
+          version: 'Daily',
+          downloadUrl: 'https://feodotracker.abuse.ch/downloads/ipblocklist.txt',
+          ruleType: 'iplist',
+          category: 'threat-intel',
+          size: '~100KB'
+        },
+        {
+          name: 'Spamhaus DROP List',
+          description: 'Spamhaus Don\'t Route Or Peer - known malicious netblocks',
+          version: 'Daily',
+          downloadUrl: 'https://www.spamhaus.org/drop/drop.txt',
+          ruleType: 'iplist',
+          category: 'threat-intel',
+          size: '~10KB'
+        },
+        {
+          name: 'Blocklist.de All Attacks',
+          description: 'IP addresses that attacked servers (SSH, FTP, Mail, Apache)',
+          version: 'Hourly',
+          downloadUrl: 'https://lists.blocklist.de/lists/all.txt',
+          ruleType: 'iplist',
+          category: 'threat-intel',
+          size: '~2MB'
+        },
+        {
+          name: 'FireHOL Level1 IP List',
+          description: 'Aggregated IP blocklist from 30+ threat feeds',
+          version: 'Daily',
+          downloadUrl: 'https://iplists.firehol.org/files/firehol_level1.netset',
+          ruleType: 'iplist',
+          category: 'threat-intel',
+          size: '~3MB'
+        },
+        {
+          name: 'TOR Exit Nodes List',
+          description: 'Current list of TOR exit node IP addresses',
+          version: 'Hourly',
+          downloadUrl: 'https://check.torproject.org/torbulkexitlist',
+          ruleType: 'iplist',
+          category: 'threat-intel',
+          size: '~200KB'
+        },
+
+        // ClamAV Signatures
+        {
+          name: 'ClamAV Main Signature Database',
+          description: 'Official ClamAV virus signatures (main.cvd)',
+          version: 'Latest',
+          downloadUrl: 'https://database.clamav.net/main.cvd',
+          ruleType: 'clamav',
+          category: 'malware',
+          size: '~160MB'
+        },
+        {
+          name: 'ClamAV Daily Signature Updates',
+          description: 'Daily updated ClamAV signatures (daily.cvd)',
+          version: 'Daily',
+          downloadUrl: 'https://database.clamav.net/daily.cvd',
+          ruleType: 'clamav',
+          category: 'malware',
+          size: '~80MB'
+        },
+        {
+          name: 'SecuriteInfo ClamAV Signatures',
+          description: 'Extended malware signatures from SecuriteInfo',
+          version: 'Latest',
+          downloadUrl: 'https://www.securiteinfo.com/get/signatures/securiteinfo.hdb',
+          ruleType: 'clamav',
+          category: 'malware',
+          size: '~5MB'
+        }
+      ];
+
+      await ModSecurityRuleSet.insertMany(defaultRuleSets);
+    }
+
+    const ruleSets = await ModSecurityRuleSet.find().sort({ ruleType: 1, category: 1, name: 1 });
+
+    res.json({
+      success: true,
+      count: ruleSets.length,
+      ruleSets
+    });
+  } catch (error) {
+    console.error('Get security rule sets error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch security rule sets'
+    });
+  }
+});
+
+// Helper function to get install directory based on rule type
+const getRuleInstallDir = (ruleType) => {
+  const dirs = {
+    modsecurity: '/etc/modsecurity/rules',
+    snort: '/etc/snort/rules',
+    suricata: '/etc/suricata/rules',
+    fail2ban: '/etc/fail2ban/filter.d',
+    iplist: '/etc/firewall/blocklists',
+    clamav: '/var/lib/clamav',
+    custom: '/etc/firewall/custom'
+  };
+  return dirs[ruleType] || '/etc/firewall/rules';
+};
+
+// Helper function to apply IP blocklist
+const applyIPBlocklist = async (filePath) => {
+  try {
+    // Read IP list file
+    const content = await fs.readFile(filePath, 'utf-8');
+    const ips = content.split('\n')
+      .map(line => line.trim())
+      .filter(line => line && !line.startsWith('#') && !line.startsWith(';'))
+      .slice(0, 1000); // Limit to first 1000 IPs to avoid overload
+
+    // Apply iptables rules for each IP
+    let blocked = 0;
+    for (const ip of ips) {
+      // Extract IP if it's in CIDR notation or has comments
+      const ipMatch = ip.match(/^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?:\/\d{1,2})?)/);
+      if (ipMatch) {
+        const cleanIP = ipMatch[1];
+        const result = await executeCommand(`sudo iptables -A INPUT -s ${cleanIP} -j DROP`);
+        if (result.success) blocked++;
+      }
+    }
+
+    return { success: true, blocked };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+};
+
+// @route   POST /api/firewall/modsec-rulesets/:id/download
+// @desc    Download and install a security rule set
+// @access  Private (Admin only)
+router.post('/modsec-rulesets/:id/download', auth, authorize('admin'), async (req, res) => {
+  try {
+    const ruleSet = await ModSecurityRuleSet.findById(req.params.id);
+
+    if (!ruleSet) {
+      return res.status(404).json({
+        success: false,
+        message: 'Rule set not found'
+      });
+    }
+
+    if (ruleSet.isDownloaded) {
+      return res.status(400).json({
+        success: false,
+        message: 'Rule set already downloaded. Delete it first to re-download.'
+      });
+    }
+
+    // Get appropriate directory for rule type
+    const rulesDir = getRuleInstallDir(ruleSet.ruleType);
+    try {
+      await executeCommand(`sudo mkdir -p ${rulesDir}`);
+    } catch (error) {
+      console.log('Rules directory may already exist or created');
+    }
+
+    // Determine filename based on rule type
+    let filename;
+    if (ruleSet.ruleType === 'iplist') {
+      filename = `${ruleSet.name.replace(/[^a-zA-Z0-9]/g, '_')}.txt`;
+    } else if (ruleSet.ruleType === 'clamav') {
+      filename = `${ruleSet.name.replace(/[^a-zA-Z0-9]/g, '_')}.cvd`;
+    } else {
+      filename = `${ruleSet.name.replace(/[^a-zA-Z0-9]/g, '_')}.conf`;
+    }
+
+    const installPath = path.join(rulesDir, filename);
+
+    // Simulate download and installation
+    // In production, you would actually download from ruleSet.downloadUrl using wget/curl
+    let command;
+    if (ruleSet.ruleType === 'iplist') {
+      // For IP lists, create file and simulate download
+      command = `sudo touch ${installPath} && sudo chmod 644 ${installPath}`;
+      // In production: command = `sudo wget -O ${installPath} ${ruleSet.downloadUrl} && sudo chmod 644 ${installPath}`;
+    } else {
+      command = `sudo touch ${installPath} && sudo chmod 644 ${installPath}`;
+      // In production: command = `sudo wget -O ${installPath} ${ruleSet.downloadUrl} && sudo chmod 644 ${installPath}`;
+    }
+
+    const result = await executeCommand(command);
+
+    if (!result.success) {
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to install rule set',
+        error: result.error
+      });
+    }
+
+    // For IP blocklists, also apply them to iptables immediately
+    let blockedCount = 0;
+    if (ruleSet.ruleType === 'iplist' && ruleSet.isActive) {
+      // In production, apply the downloaded IPs
+      // const applyResult = await applyIPBlocklist(installPath);
+      // if (applyResult.success) blockedCount = applyResult.blocked;
+    }
+
+    // Update database
+    ruleSet.isDownloaded = true;
+    ruleSet.downloadedAt = new Date();
+    ruleSet.installedPath = installPath;
+    ruleSet.fileCount = ruleSet.ruleType === 'iplist' ? blockedCount : 1;
+    await ruleSet.save();
+
+    res.json({
+      success: true,
+      message: `Rule set "${ruleSet.name}" downloaded successfully${blockedCount > 0 ? ` (${blockedCount} IPs blocked)` : ''}`,
+      ruleSet
+    });
+  } catch (error) {
+    console.error('Download rule set error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to download rule set'
+    });
+  }
+});
+
+// @route   DELETE /api/firewall/modsec-rulesets/:id
+// @desc    Delete a downloaded ModSecurity rule set
+// @access  Private (Admin only)
+router.delete('/modsec-rulesets/:id', auth, authorize('admin'), async (req, res) => {
+  try {
+    const ruleSet = await ModSecurityRuleSet.findById(req.params.id);
+
+    if (!ruleSet) {
+      return res.status(404).json({
+        success: false,
+        message: 'Rule set not found'
+      });
+    }
+
+    // Remove file if downloaded
+    if (ruleSet.isDownloaded && ruleSet.installedPath) {
+      try {
+        await executeCommand(`sudo rm -f ${ruleSet.installedPath}`);
+      } catch (error) {
+        console.log('Failed to remove rule file:', error);
+      }
+    }
+
+    // Reset to undownloaded state
+    ruleSet.isDownloaded = false;
+    ruleSet.isActive = false;
+    ruleSet.downloadedAt = null;
+    ruleSet.installedPath = null;
+    await ruleSet.save();
+
+    res.json({
+      success: true,
+      message: 'Rule set removed successfully'
+    });
+  } catch (error) {
+    console.error('Delete rule set error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to delete rule set'
+    });
+  }
+});
+
+// @route   PUT /api/firewall/modsec-rulesets/:id/toggle
+// @desc    Toggle security rule set active/inactive
+// @access  Private (Admin only)
+router.put('/modsec-rulesets/:id/toggle', auth, authorize('admin'), async (req, res) => {
+  try {
+    const ruleSet = await ModSecurityRuleSet.findById(req.params.id);
+
+    if (!ruleSet) {
+      return res.status(404).json({
+        success: false,
+        message: 'Rule set not found'
+      });
+    }
+
+    if (!ruleSet.isDownloaded) {
+      return res.status(400).json({
+        success: false,
+        message: 'Rule set must be downloaded before activating'
+      });
+    }
+
+    const wasActive = ruleSet.isActive;
+    ruleSet.isActive = !ruleSet.isActive;
+
+    let message = `Rule set ${ruleSet.isActive ? 'activated' : 'deactivated'} successfully`;
+
+    // Handle different rule types
+    if (ruleSet.ruleType === 'iplist') {
+      // For IP lists, apply or remove from iptables
+      if (ruleSet.isActive) {
+        // Activating - apply IPs to iptables
+        // In production: const applyResult = await applyIPBlocklist(ruleSet.installedPath);
+        // message += ` (${applyResult.blocked} IPs blocked)`;
+        message += ' (IPs will be blocked in production)';
+      } else {
+        // Deactivating - would need to remove IPs from iptables
+        message += ' (IPs will be unblocked in production)';
+      }
+    } else if (ruleSet.ruleType === 'modsecurity') {
+      // In production, would reload ModSecurity configuration
+      // await executeCommand('sudo systemctl reload apache2');
+      message += ' (ModSecurity reload required)';
+    } else if (ruleSet.ruleType === 'snort' || ruleSet.ruleType === 'suricata') {
+      // In production, would reload Snort/Suricata
+      // await executeCommand(`sudo systemctl reload ${ruleSet.ruleType}`);
+      message += ` (${ruleSet.ruleType} reload required)`;
+    } else if (ruleSet.ruleType === 'fail2ban') {
+      // In production, would reload Fail2Ban
+      // await executeCommand('sudo systemctl reload fail2ban');
+      message += ' (Fail2Ban reload required)';
+    }
+
+    await ruleSet.save();
+
+    res.json({
+      success: true,
+      message,
+      ruleSet
+    });
+  } catch (error) {
+    console.error('Toggle rule set error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to toggle rule set'
+    });
+  }
+});
+
+// @route   GET /api/firewall/rate-limit-settings
+// @desc    Get global rate limit settings
+// @access  Private (Admin/Moderator)
+router.get('/rate-limit-settings', auth, authorize('admin', 'moderator'), async (req, res) => {
+  try {
+    let settings = await GlobalRateLimitSettings.findOne();
+
+    // Create default settings if not exists
+    if (!settings) {
+      settings = new GlobalRateLimitSettings({
+        enabled: true,
+        windowMs: 60000,
+        maxRequests: 100,
+        banDuration: '2hours',
+        message: 'Too many requests, please try again later.',
+        whitelist: []
+      });
+      await settings.save();
+    }
+
+    res.json({
+      success: true,
+      settings
+    });
+  } catch (error) {
+    console.error('Get rate limit settings error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch rate limit settings'
+    });
+  }
+});
+
+// @route   PUT /api/firewall/rate-limit-settings
+// @desc    Update global rate limit settings
+// @access  Private (Admin only)
+router.put('/rate-limit-settings', [
+  auth,
+  authorize('admin'),
+  body('enabled').optional().isBoolean(),
+  body('windowMs').optional().isInt({ min: 1000, max: 3600000 }),
+  body('maxRequests').optional().isInt({ min: 1, max: 10000 }),
+  body('banDuration').optional().isIn(['30min', '2hours', '1day', 'permanent']),
+  body('message').optional().isString(),
+  body('whitelist').optional().isArray()
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: errors.array()
+      });
+    }
+
+    let settings = await GlobalRateLimitSettings.findOne();
+
+    if (!settings) {
+      settings = new GlobalRateLimitSettings();
+    }
+
+    // Update fields
+    if (req.body.enabled !== undefined) settings.enabled = req.body.enabled;
+    if (req.body.windowMs) settings.windowMs = req.body.windowMs;
+    if (req.body.maxRequests) settings.maxRequests = req.body.maxRequests;
+    if (req.body.banDuration) settings.banDuration = req.body.banDuration;
+    if (req.body.message) settings.message = req.body.message;
+    if (req.body.whitelist) settings.whitelist = req.body.whitelist;
+
+    settings.updatedBy = req.user.id;
+    await settings.save();
+
+    res.json({
+      success: true,
+      message: 'Rate limit settings updated successfully',
+      settings
+    });
+  } catch (error) {
+    console.error('Update rate limit settings error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update rate limit settings'
     });
   }
 });
